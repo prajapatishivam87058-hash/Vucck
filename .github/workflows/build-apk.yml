@@ -1,0 +1,75 @@
+name: निजद्वार APK बनाएँ
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - nijdwar.zip
+      - .github/workflows/build-apk.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Repository लाएँ
+        uses: actions/checkout@v6
+
+      - name: ज़िप खोलें
+        run: unzip -q nijdwar.zip
+
+      - name: सर्वर का पता डालें (Secret से)
+        env:
+          SERVER_URL: ${{ secrets.SERVER_URL }}
+        run: |
+          if [ -z "$SERVER_URL" ]; then
+            echo "SERVER_URL secret नहीं मिला, config.js जैसा है वैसा रहेगा"
+          elif [[ "$SERVER_URL" =~ ^https?://[A-Za-z0-9._:/-]+$ ]]; then
+            printf "var CONFIG = {\n  SERVER_URL: '%s'\n};\n" "${SERVER_URL%/}" > nijdwar/app/www/js/config.js
+            echo "सर्वर का पता config.js में डाल दिया"
+          else
+            echo "SERVER_URL ग़लत है (https://... होना चाहिए)"
+            exit 1
+          fi
+
+      - name: Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Android के ज़रूरी हिस्से
+        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Gradle 8.7
+        run: |
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$HOME"
+          echo "$HOME/gradle-8.7/bin" >> "$GITHUB_PATH"
+
+      - name: Cordova इंस्टॉल
+        run: npm install -g cordova@12
+
+      - name: APK बनाएँ
+        working-directory: nijdwar/app
+        run: |
+          gradle --version
+          cordova platform add android@13.0.0
+          cordova build android --debug
+
+      - name: APK सेव करें
+        uses: actions/upload-artifact@v6
+        with:
+          name: nijdwar-apk
+          path: nijdwar/app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
